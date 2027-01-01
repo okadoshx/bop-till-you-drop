@@ -1,0 +1,1836 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bop Until You Drop</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #050814;
+      color: #f8fafc;
+      font-family: 'Inter', sans-serif;
+    }
+    #stageCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 1;
+    }
+    /* Keep video actively decoding off-screen instead of display:none */
+    #webcam {
+      position: fixed;
+      width: 320px;
+      height: 240px;
+      left: -9999px;
+      top: -9999px;
+      opacity: 0.01;
+      pointer-events: none;
+    }
+    #zonesOverlay {
+      direction: ltr;
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      display: grid;
+      pointer-events: none;
+      padding: 64px 10px 88px 10px;
+      gap: 8px;
+      transition: opacity 0.25s ease;
+    }
+    .zone-card {
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(15, 23, 42, 0.18);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 10px;
+      pointer-events: auto;
+      transition: border-color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
+    }
+    .zone-card.active {
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .duo-divider {
+      position: fixed;
+      top: 56px;
+      bottom: 78px;
+      left: 50%;
+      width: 2px;
+      transform: translateX(-50%);
+      background: linear-gradient(to bottom, transparent, rgba(255,255,255,0.65), transparent);
+      z-index: 11;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <!-- Off-screen video element for active webcam frame decoding -->
+  <video id="webcam" autoplay playsinline muted></video>
+
+  <!-- Main Canvas (Mirrored Camera + Motion Glow + Zone Borders + Thin Synth Sticks) -->
+  <canvas id="stageCanvas"></canvas>
+
+  <!-- Optional Center Divider for Duo Mode -->
+  <div id="duoDivider" class="duo-divider hidden"></div>
+
+  <!-- Interactive Zone Labels & Instrument Selectors -->
+  <div id="zonesOverlay"></div>
+
+  <!-- Top Bar -->
+  <header class="fixed top-0 left-0 right-0 z-20 px-3 py-2 bg-slate-950/85 backdrop-blur-md border-b border-white/10 flex items-center justify-between gap-2 flex-wrap">
+    <div class="flex items-center gap-2">
+      <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-pink-500 to-cyan-400 flex items-center justify-center font-black text-slate-950 shadow-md">
+        ♪
+      </div>
+      <div>
+        <h1 class="text-sm font-black tracking-tight leading-none">Bop Until You Drop</h1>
+        <div id="modeStatusReadout" class="text-[10px] text-cyan-300 font-semibold leading-tight">Demo / Mouse</div>
+      </div>
+    </div>
+
+    <div id="topControls" class="flex items-center gap-1.5 flex-wrap">
+      <select id="modeSelect" class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-xs font-semibold text-white">
+        <option value="beginner">Beginner (3 Zones)</option>
+        <option value="intermediate" selected>Intermediate (4 Zones)</option>
+        <option value="pro">Pro (6 Zones)</option>
+        <option value="duo">Duo (8 Zones — 2 Players)</option>
+      </select>
+
+      <button id="compToggleBtn" class="hidden px-2.5 py-1.5 rounded-lg bg-amber-500/20 border border-amber-400/40 text-xs font-bold text-amber-300 hover:bg-amber-500/30 transition">
+        🏆 Competition
+      </button>
+
+      <button id="toggleInstrumentsBtn" class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-xs font-semibold text-slate-200 hover:bg-slate-800 transition">
+        Hide Tools
+      </button>
+
+      <select id="viewModeSelect" title="Camera view mode" class="px-2 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-xs font-semibold text-white">
+        <option value="video" selected>Video</option>
+        <option value="dim">Dim Video</option>
+        <option value="dots">Dots Only</option>
+      </select>
+
+      <button id="fullscreenBtn" title="Toggle Fullscreen" class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-xs font-semibold text-slate-200 hover:bg-slate-800 transition">
+        ⛶ Full
+      </button>
+
+      <button id="inputModeBtn" class="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/40 text-xs font-bold text-cyan-300 hover:bg-cyan-500/30 transition">
+        Enable Camera
+      </button>
+
+      <button id="startStopBtn" class="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-pink-500 to-cyan-500 text-xs font-extrabold text-white shadow-lg hover:brightness-110 transition">
+        Start
+      </button>
+    </div>
+  </header>
+
+  <!-- Competition Tug-of-War Bar (Duo Mode Only, Off by Default) -->
+  <div id="compBar" class="hidden fixed left-0 right-0 top-[52px] z-20 px-4 py-1.5 bg-slate-950/90 border-b border-white/10 flex items-center gap-3 text-xs font-bold">
+    <span class="text-cyan-400">P1: <span id="p1Score">0</span></span>
+    <div class="flex-1 h-2.5 rounded-full bg-slate-800 overflow-hidden flex">
+      <div id="tugP1" class="h-full bg-cyan-400 transition-all duration-150" style="width:50%"></div>
+      <div id="tugP2" class="h-full bg-pink-500 transition-all duration-150" style="width:50%"></div>
+    </div>
+    <span class="text-pink-400">P2: <span id="p2Score">0</span></span>
+    <span id="compTimer" class="px-2 py-0.5 rounded bg-white/10 text-amber-300">45s</span>
+  </div>
+
+  <!-- Winner Banner (replaces alert) -->
+  <div id="winnerBanner" class="hidden fixed inset-0 z-30 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
+    <div class="max-w-sm w-full rounded-3xl bg-slate-900 border border-white/15 p-6 text-center shadow-2xl">
+      <div class="text-3xl mb-2">🏆</div>
+      <h2 id="winnerTitle" class="text-2xl font-black text-amber-300 mb-1">Player 1 Wins!</h2>
+      <p id="winnerSub" class="text-sm text-slate-300 mb-5">P1: 0 — P2: 0</p>
+      <button id="closeWinnerBtn" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-pink-500 font-extrabold text-sm text-white">
+        Play Again
+      </button>
+    </div>
+  </div>
+
+  <!-- Bottom Control Bar -->
+  <footer class="fixed bottom-0 left-0 right-0 z-20 px-3 py-2 bg-slate-950/88 backdrop-blur-md border-t border-white/10 flex items-center justify-between gap-2 flex-wrap text-xs">
+    <div class="flex items-center gap-2">
+      <label for="themeSelect" class="text-[11px] text-slate-400 font-semibold">Artist:</label>
+      <select id="themeSelect" class="px-2 py-1 rounded-lg bg-slate-900 border border-white/15 text-xs font-semibold text-white">
+        <option value="sfa" selected>Super Furry Animals</option>
+        <option value="zappa">Frank Zappa (Synclavier &amp; Ring Mod)</option>
+        <option value="depeche">Depeche Mode (Industrial Synth)</option>
+        <option value="radiohead">Radiohead (Kid A / Ondes)</option>
+        <option value="talktalk">Talk Talk (PPG Shimmer)</option>
+        <option value="alanparsons">Alan Parsons Project (Cosmic)</option>
+        <option value="kulashaker">Kula Shaker / Inspiral Carpets</option>
+        <option value="kool">Kool &amp; the Gang (Funk &amp; Clav)</option>
+      </select>
+    </div>
+
+    <div class="flex items-center gap-1.5">
+      <span class="text-[11px] text-slate-400 font-semibold">BPM:</span>
+      <button id="bpmMinusBtn" class="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 font-bold">-</button>
+      <span id="bpmReadout" class="w-8 text-center font-bold text-cyan-300">122</span>
+      <button id="bpmPlusBtn" class="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 font-bold">+</button>
+    </div>
+
+    <div class="flex items-center gap-1">
+      <span class="text-[11px] text-slate-400 font-semibold mr-1">Speed:</span>
+      <button data-mult="1" class="mult-btn px-2 py-0.5 rounded bg-cyan-500 text-slate-950 font-bold">1x</button>
+      <button data-mult="2" class="mult-btn px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-bold">2x</button>
+      <button data-mult="3" class="mult-btn px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-bold">3x</button>
+      <button data-mult="4" class="mult-btn px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-bold">4x</button>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <span class="text-[11px] text-slate-400 font-semibold">Sensitivity:</span>
+      <input id="sensSlider" type="range" min="10" max="120" value="75" class="w-24 accent-cyan-400" />
+      <span id="sensVal" class="text-[11px] font-bold text-cyan-300 min-w-[60px]">75</span>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <span class="text-[11px] text-slate-400 font-semibold">Volume:</span>
+      <input id="volSlider" type="range" min="0" max="100" value="80" class="w-20 accent-pink-400" />
+      <span id="volVal" class="text-[11px] font-bold text-pink-300 w-7">80%</span>
+    </div>
+  </footer>
+
+  <script>
+    // ==================== DOM References ====================
+    const video = document.getElementById('webcam');
+    const stageCanvas = document.getElementById('stageCanvas');
+    const ctx = stageCanvas.getContext('2d');
+    const zonesOverlay = document.getElementById('zonesOverlay');
+    const duoDivider = document.getElementById('duoDivider');
+
+    const modeSelect = document.getElementById('modeSelect');
+    const compToggleBtn = document.getElementById('compToggleBtn');
+    const toggleInstrumentsBtn = document.getElementById('toggleInstrumentsBtn');
+    const viewModeSelect = document.getElementById('viewModeSelect');
+    const fullscreenBtn = document.getElementById('fullscreenBtn');
+    const inputModeBtn = document.getElementById('inputModeBtn');
+    const startStopBtn = document.getElementById('startStopBtn');
+    const modeStatusReadout = document.getElementById('modeStatusReadout');
+
+    const compBar = document.getElementById('compBar');
+    const p1ScoreEl = document.getElementById('p1Score');
+    const p2ScoreEl = document.getElementById('p2Score');
+    const tugP1 = document.getElementById('tugP1');
+    const tugP2 = document.getElementById('tugP2');
+    const compTimerEl = document.getElementById('compTimer');
+    const winnerBanner = document.getElementById('winnerBanner');
+    const winnerTitle = document.getElementById('winnerTitle');
+    const winnerSub = document.getElementById('winnerSub');
+    const closeWinnerBtn = document.getElementById('closeWinnerBtn');
+
+    const themeSelect = document.getElementById('themeSelect');
+    const bpmMinusBtn = document.getElementById('bpmMinusBtn');
+    const bpmPlusBtn = document.getElementById('bpmPlusBtn');
+    const bpmReadout = document.getElementById('bpmReadout');
+    const multBtns = document.querySelectorAll('.mult-btn');
+    const sensSlider = document.getElementById('sensSlider');
+    const sensVal = document.getElementById('sensVal');
+    const volSlider = document.getElementById('volSlider');
+    const volVal = document.getElementById('volVal');
+
+    // Off-screen motion processing canvas
+    const motionCanvas = document.createElement('canvas');
+    const mCtx = motionCanvas.getContext('2d', { willReadFrequently: true });
+    motionCanvas.width = 160;
+    motionCanvas.height = 120;
+
+    // ==================== Themes (SFA + 6 Decades) ====================
+    const THEMES = {
+      'sfa': {
+        name: 'Super Furry Animals',
+        bpm: 122,
+        scale: [164.81, 185.00, 196.00, 220.00, 246.94, 293.66, 329.63, 392.00],
+        palette: ['#ff5c7c', '#22d3ee', '#facc15', '#a855f7', '#34d399', '#fb923c', '#38bdf8', '#f472b6'],
+        kit: ['moog_bubbler', 'kaoss_sweep', 'fuzzy_bass', 'dub_organ', 'furry_arp', 'psych_choir', 'slow_pad', 'space_zap']
+      },
+      'zappa': {
+        name: 'Frank Zappa',
+        bpm: 126,
+        scale: [146.83, 164.81, 185.00, 207.65, 220.00, 246.94, 293.66, 329.63], // Lydian/chromatic quirk
+        palette: ['#f97316', '#facc15', '#ec4899', '#06b6d4', '#a855f7', '#84cc16', '#fb7185', '#38bdf8'],
+        kit: ['synclavier_marimba', 'ring_mod_clash', 'zappa_autowah', 'fm_glitch', 'zappa_bass', 'brass_stab', 'laser_zap', 'rimshot']
+      },
+      'depeche': {
+        name: 'Depeche Mode',
+        bpm: 118,
+        scale: [130.81, 155.56, 174.61, 196.00, 207.65, 233.08, 261.63, 311.13], // Dark C minor
+        palette: ['#38bdf8', '#94a3b8', '#f43f5e', '#22d3ee', '#818cf8', '#cbd5e1', '#fb7185', '#0ea5e9'],
+        kit: ['dm_industrial_hit', 'dm_seq_bass', 'dm_emulator_stab', 'kick', 'clap', 'hihat', 'analog_bass', 'snare']
+      },
+      'radiohead': {
+        name: 'Radiohead',
+        bpm: 102,
+        scale: [174.61, 196.00, 207.65, 233.08, 261.63, 311.13, 349.23, 392.00], // F minor / airy
+        palette: ['#60a5fa', '#c084fc', '#94a3b8', '#2dd4bf', '#f472b6', '#818cf8', '#38bdf8', '#e2e8f0'],
+        kit: ['rh_ondes_lead', 'rh_prophet_pad', 'rh_glitch_pluck', 'sub_bass', 'rhodes', 'string_pad', 'fm_bell', 'shaker']
+      },
+      'talktalk': {
+        name: 'Talk Talk',
+        bpm: 108,
+        scale: [196.00, 220.00, 246.94, 293.66, 329.63, 392.00, 440.00, 493.88], // Warm G major
+        palette: ['#fbbf24', '#34d399', '#38bdf8', '#f472b6', '#a78bfa', '#fcd34d', '#2dd4bf', '#60a5fa'],
+        kit: ['tt_ppg_bell', 'tt_breathy_brass', 'string_pad', 'rhodes', 'sub_bass', 'organ_pad', 'hihat', 'shaker']
+      },
+      'alanparsons': {
+        name: 'Alan Parsons Project',
+        bpm: 114,
+        scale: [146.83, 174.61, 196.00, 220.00, 261.63, 293.66, 349.23, 392.00], // D minor cosmic
+        palette: ['#818cf8', '#22d3ee', '#facc15', '#c084fc', '#38bdf8', '#a855f7', '#4ade80', '#f472b6'],
+        kit: ['app_vocoder_pulse', 'app_cosmic_arp', 'lead_synth', 'chord_stab', 'string_pad', 'analog_bass', 'snare', 'kick']
+      },
+      'kulashaker': {
+        name: 'Kula Shaker / Inspiral Carpets',
+        bpm: 120,
+        scale: [164.81, 196.00, 220.00, 246.94, 293.66, 329.63, 392.00, 440.00], // Psych E minor
+        palette: ['#fb923c', '#facc15', '#a855f7', '#34d399', '#f43f5e', '#f97316', '#c084fc', '#22d3ee'],
+        kit: ['ic_dragging_organ', 'ks_farfisa_organ', 'ks_psych_wah', 'dub_organ', 'fuzzy_bass', 'psych_choir', 'shaker', 'kick']
+      },
+      'kool': {
+        name: 'Kool & the Gang',
+        bpm: 116,
+        scale: [196.00, 220.00, 233.08, 261.63, 293.66, 349.23, 392.00, 440.00], // Funky G dorian
+        palette: ['#facc15', '#fb7185', '#fb923c', '#34d399', '#38bdf8', '#fde047', '#f43f5e', '#22d3ee'],
+        kit: ['kg_funk_clav', 'brass_stab', 'slap_bass', 'kick', 'snare', 'hihat', 'cowbell', 'chord_stab']
+      }
+    };
+
+    const INSTRUMENTS = [
+      // SFA "Slow Life" / Phantom Power Inspired Kit
+      { id: 'moog_bubbler', label: 'SFA Moog Bubbler' },
+      { id: 'kaoss_sweep', label: 'SFA Kaoss Sweep' },
+      { id: 'furry_arp', label: 'SFA Furry Arp' },
+      { id: 'dub_organ', label: 'SFA Dub Organ' },
+      { id: 'psych_choir', label: 'SFA Psych Choir' },
+      { id: 'fuzzy_bass', label: 'SFA Fuzzy Bass' },
+      { id: 'slow_pad', label: 'SFA Slow Pad' },
+      { id: 'space_zap', label: 'SFA Space Zap' },
+      // Frank Zappa Kit
+      { id: 'synclavier_marimba', label: 'Zappa Synclavier Marimba' },
+      { id: 'ring_mod_clash', label: 'Zappa Ring Mod' },
+      { id: 'zappa_autowah', label: 'Zappa Auto-Wah' },
+      { id: 'fm_glitch', label: 'Zappa FM Glitch' },
+      { id: 'zappa_bass', label: 'Zappa Moog Bass' },
+      // Depeche Mode Kit
+      { id: 'dm_industrial_hit', label: 'DM Industrial Hit' },
+      { id: 'dm_seq_bass', label: 'DM Sequenced Bass' },
+      { id: 'dm_emulator_stab', label: 'DM Emulator Stab' },
+      // Radiohead Kit
+      { id: 'rh_ondes_lead', label: 'Radiohead Ondes Lead' },
+      { id: 'rh_prophet_pad', label: 'Radiohead Prophet Pad' },
+      { id: 'rh_glitch_pluck', label: 'Radiohead Glitch Pluck' },
+      // Talk Talk Kit
+      { id: 'tt_ppg_bell', label: 'Talk Talk PPG Bell' },
+      { id: 'tt_breathy_brass', label: 'Talk Talk Breathy Brass' },
+      // Alan Parsons Project Kit
+      { id: 'app_vocoder_pulse', label: 'APP Vocoder Pulse' },
+      { id: 'app_cosmic_arp', label: 'APP Cosmic Bass Arp' },
+      // Kula Shaker / Inspiral Carpets Kit
+      { id: 'ks_farfisa_organ', label: 'Farfisa / Vox Organ' },
+      { id: 'ic_dragging_organ', label: 'Inspiral Carpets (Dragging Me Down)' },
+      { id: 'ks_psych_wah', label: 'Psych Wah Synth' },
+      // Kool & the Gang Kit
+      { id: 'kg_funk_clav', label: 'Kool Funk Clav' },
+      // Classic Instruments
+      { id: 'kick', label: 'Kick' },
+      { id: 'snare', label: 'Snare' },
+      { id: 'hihat', label: 'Hi-Hat' },
+      { id: 'clap', label: 'Clap' },
+      { id: 'rimshot', label: 'Rimshot' },
+      { id: 'shaker', label: 'Shaker' },
+      { id: 'cowbell', label: 'Cowbell' },
+      { id: 'sub_bass', label: 'Sub Bass' },
+      { id: 'analog_bass', label: 'Analog Bass' },
+      { id: 'slap_bass', label: 'Slap Bass' },
+      { id: 'acid_bass', label: 'Acid 303' },
+      { id: 'lead_synth', label: 'Lead Synth' },
+      { id: 'pluck_synth', label: 'Pluck Synth' },
+      { id: 'chord_stab', label: 'Chord Stab' },
+      { id: 'brass_stab', label: 'Brass Stab' },
+      { id: 'organ_pad', label: 'Organ' },
+      { id: 'string_pad', label: 'String Pad' },
+      { id: 'rhodes', label: 'Rhodes' },
+      { id: 'fm_bell', label: 'FM Bell' },
+      { id: 'laser_zap', label: 'Laser Zap' }
+    ];
+
+    // ==================== App State ====================
+    let isRunning = false;
+    let useCamera = false;
+    let stream = null;
+    let showInstruments = true;
+    let viewMode = 'video'; // 'video' | 'dim' | 'dots'
+    let currentMode = 'intermediate';
+    let currentThemeId = 'sfa';
+    let bpm = THEMES['sfa'].bpm;
+    let speedMult = 1;
+    let masterVol = 0.8;
+
+    let zones = [];
+    let gridCols = 2;
+    let gridRows = 2;
+    let prevFrameData = null;
+    let prevMotionY = null; // Vertical centroid tracker for camera gesture pitch shift
+    let draggedZoneId = null; // For drag-and-drop zone swapping
+    let sparkles = [];
+    let pointer = { active: false, x: 0, y: 0, prevX: 0, prevY: 0 };
+    let pitchOffset = 0;
+    let competitionMode = false;
+    let compTimeLeft = 45;
+    let compInterval = null;
+    let p1Score = 0;
+    let p2Score = 0;
+    let p1LastZone = -1;
+    let p2LastZone = -1;
+
+    // Audio state
+    let audioCtx = null;
+    let masterGain = null;
+    let analyser = null;
+    let freqData = null;
+
+    // ==================== Audio Engine ====================
+    function ensureAudio() {
+      if (!audioCtx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioCtx();
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = masterVol;
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 128;
+        freqData = new Uint8Array(analyser.frequencyBinCount);
+        masterGain.connect(analyser);
+        analyser.connect(audioCtx.destination);
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    }
+
+    function pickNote(zoneIndex) {
+      const scale = THEMES[currentThemeId].scale;
+      const zone = zones[zoneIndex];
+      // Higher rows (row 0 = top) boost the pitch up relative to lower rows
+      const rowBoost = (zone && gridRows > 1) ? (gridRows - 1 - zone.row) * 2 : 0;
+      const baseIdx = zone ? (zone.col % scale.length) : (zoneIndex % scale.length);
+      const rawIdx = baseIdx + rowBoost + pitchOffset;
+      const clampedIdx = Math.max(0, Math.min(scale.length - 1, rawIdx));
+      return scale[clampedIdx];
+    }
+
+    function playNoiseBurst(duration, filterFreq, gainAmt, type = 'bandpass') {
+      if (!audioCtx) return;
+      const bufferSize = Math.max(1, Math.floor(audioCtx.sampleRate * duration));
+      const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+      const src = audioCtx.createBufferSource();
+      src.buffer = buffer;
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = type;
+      filter.frequency.value = filterFreq;
+      const g = audioCtx.createGain();
+      const now = audioCtx.currentTime;
+      g.gain.setValueAtTime(gainAmt, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + duration);
+      src.connect(filter);
+      filter.connect(g);
+      g.connect(masterGain);
+      src.start(now);
+      src.stop(now + duration);
+    }
+
+    function triggerInstrument(inst, zoneIndex, energy, zoneVol = 1) {
+      if (!audioCtx || audioCtx.state !== 'running') return;
+      const now = audioCtx.currentTime;
+      const vel = Math.min(1, (0.35 + energy * 0.65) * zoneVol);
+      if (vel <= 0.01) return;
+      const freq = pickNote(zoneIndex);
+
+      switch (inst) {
+        // ---- Super Furry Animals / Slow Life Kit ----
+        case 'moog_bubbler': {
+          const osc = audioCtx.createOscillator();
+          const filter = audioCtx.createBiquadFilter();
+          const g = audioCtx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq, now);
+          osc.frequency.exponentialRampToValueAtTime(freq * 1.5, now + 0.14);
+          filter.type = 'lowpass';
+          filter.Q.value = 11;
+          filter.frequency.setValueAtTime(260, now);
+          filter.frequency.exponentialRampToValueAtTime(2400, now + 0.09);
+          filter.frequency.exponentialRampToValueAtTime(320, now + 0.24);
+          g.gain.setValueAtTime(0.24 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+          osc.connect(filter); filter.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.26);
+          break;
+        }
+        case 'kaoss_sweep': {
+          const osc1 = audioCtx.createOscillator();
+          const osc2 = audioCtx.createOscillator();
+          const filter = audioCtx.createBiquadFilter();
+          const g = audioCtx.createGain();
+          osc1.type = 'sawtooth';
+          osc2.type = 'triangle';
+          osc1.frequency.setValueAtTime(freq, now);
+          osc2.frequency.setValueAtTime(freq * 1.008, now);
+          osc1.frequency.exponentialRampToValueAtTime(freq * 1.25, now + 0.35);
+          filter.type = 'bandpass';
+          filter.Q.value = 5.5;
+          filter.frequency.setValueAtTime(350, now);
+          filter.frequency.exponentialRampToValueAtTime(3200, now + 0.18);
+          filter.frequency.exponentialRampToValueAtTime(500, now + 0.38);
+          g.gain.setValueAtTime(0.22 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+          osc1.connect(filter); osc2.connect(filter);
+          filter.connect(g); g.connect(masterGain);
+          osc1.start(now); osc2.start(now);
+          osc1.stop(now + 0.41); osc2.stop(now + 0.41);
+          break;
+        }
+        case 'furry_arp': {
+          [1, 1.5, 2].forEach((mult, idx) => {
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            const t0 = now + idx * 0.04;
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(freq * mult, t0);
+            g.gain.setValueAtTime(0.14 * vel, t0);
+            g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.11);
+            osc.connect(g); g.connect(masterGain);
+            osc.start(t0); osc.stop(t0 + 0.12);
+          });
+          break;
+        }
+        case 'dub_organ': {
+          [1, 1.5, 2].forEach((mult, idx) => {
+            const osc = audioCtx.createOscillator();
+            const filter = audioCtx.createBiquadFilter();
+            const g = audioCtx.createGain();
+            osc.type = idx === 1 ? 'triangle' : 'sine';
+            osc.frequency.setValueAtTime(freq * mult, now);
+            filter.type = 'lowpass';
+            filter.frequency.setValueAtTime(1600, now);
+            g.gain.setValueAtTime((idx === 0 ? 0.2 : 0.09) * vel, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+            osc.connect(filter); filter.connect(g); g.connect(masterGain);
+            osc.start(now); osc.stop(now + 0.35);
+          });
+          break;
+        }
+        case 'psych_choir': {
+          [0.992, 1.0, 1.008, 1.5].forEach(ratio => {
+            const osc = audioCtx.createOscillator();
+            const filter = audioCtx.createBiquadFilter();
+            const g = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(freq * ratio, now);
+            filter.type = 'bandpass';
+            filter.Q.value = 3.2;
+            filter.frequency.setValueAtTime(750, now);
+            filter.frequency.exponentialRampToValueAtTime(1450, now + 0.22);
+            g.gain.setValueAtTime(0.001, now);
+            g.gain.linearRampToValueAtTime(0.075 * vel, now + 0.07);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+            osc.connect(filter); filter.connect(g); g.connect(masterGain);
+            osc.start(now); osc.stop(now + 0.5);
+          });
+          break;
+        }
+        case 'fuzzy_bass': {
+          const osc = audioCtx.createOscillator();
+          const filter = audioCtx.createBiquadFilter();
+          const g = audioCtx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq / 2, now);
+          filter.type = 'lowpass';
+          filter.Q.value = 6.5;
+          filter.frequency.setValueAtTime(1800, now);
+          filter.frequency.exponentialRampToValueAtTime(220, now + 0.22);
+          g.gain.setValueAtTime(0.32 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+          osc.connect(filter); filter.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.27);
+          break;
+        }
+        case 'slow_pad': {
+          [0.995, 1.005, 1.25].forEach(ratio => {
+            const osc = audioCtx.createOscillator();
+            const filter = audioCtx.createBiquadFilter();
+            const g = audioCtx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(freq * ratio, now);
+            filter.type = 'lowpass';
+            filter.frequency.setValueAtTime(950, now);
+            filter.frequency.linearRampToValueAtTime(1900, now + 0.25);
+            g.gain.setValueAtTime(0.001, now);
+            g.gain.linearRampToValueAtTime(0.11 * vel, now + 0.1);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+            osc.connect(filter); filter.connect(g); g.connect(masterGain);
+            osc.start(now); osc.stop(now + 0.65);
+          });
+          break;
+        }
+        case 'space_zap': {
+          const osc = audioCtx.createOscillator();
+          const lfo = audioCtx.createOscillator();
+          const lfoGain = audioCtx.createGain();
+          const g = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq * 3, now);
+          osc.frequency.exponentialRampToValueAtTime(freq * 0.5, now + 0.28);
+          lfo.frequency.setValueAtTime(26, now);
+          lfoGain.gain.setValueAtTime(110, now);
+          lfo.connect(lfoGain);
+          lfoGain.connect(osc.frequency);
+          g.gain.setValueAtTime(0.22 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+          osc.connect(g); g.connect(masterGain);
+          lfo.start(now); osc.start(now);
+          lfo.stop(now + 0.31); osc.stop(now + 0.31);
+          break;
+        }
+
+        // ---- Frank Zappa Kit ----
+        case 'synclavier_marimba': {
+          const carrier = audioCtx.createOscillator();
+          const mod = audioCtx.createOscillator();
+          const modG = audioCtx.createGain();
+          const g = audioCtx.createGain();
+          carrier.type = 'sine';
+          carrier.frequency.setValueAtTime(freq * 2, now);
+          mod.type = 'triangle';
+          mod.frequency.setValueAtTime(freq * 6.03, now);
+          modG.gain.setValueAtTime(freq * 2.8, now);
+          modG.gain.exponentialRampToValueAtTime(1, now + 0.08);
+          g.gain.setValueAtTime(0.32 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+          mod.connect(modG); modG.connect(carrier.frequency);
+          carrier.connect(g); g.connect(masterGain);
+          mod.start(now); carrier.start(now);
+          mod.stop(now + 0.24); carrier.stop(now + 0.24);
+          break;
+        }
+        case 'ring_mod_clash': {
+          const osc1 = audioCtx.createOscillator();
+          const mod = audioCtx.createOscillator();
+          const ringG = audioCtx.createGain();
+          const g = audioCtx.createGain();
+          osc1.type = 'sawtooth';
+          osc1.frequency.setValueAtTime(freq, now);
+          mod.type = 'sine';
+          mod.frequency.setValueAtTime(freq * 1.414, now); // Inharmonic ring-mod ratio
+          ringG.gain.value = 0;
+          osc1.connect(ringG);
+          mod.connect(ringG.gain);
+          g.gain.setValueAtTime(0.3 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+          ringG.connect(g); g.connect(masterGain);
+          osc1.start(now); mod.start(now);
+          osc1.stop(now + 0.36); mod.stop(now + 0.36);
+          break;
+        }
+        case 'zappa_autowah': {
+          const osc = audioCtx.createOscillator();
+          const f = audioCtx.createBiquadFilter();
+          const g = audioCtx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq, now);
+          f.type = 'bandpass';
+          f.Q.value = 7.5;
+          f.frequency.setValueAtTime(280, now);
+          f.frequency.exponentialRampToValueAtTime(2900, now + 0.08);
+          f.frequency.exponentialRampToValueAtTime(380, now + 0.26);
+          g.gain.setValueAtTime(0.3 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+          osc.connect(f); f.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.3);
+          break;
+        }
+        case 'fm_glitch': {
+          [1, 1.73, 2.5].forEach((mult, idx) => {
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            const t0 = now + idx * 0.028;
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(freq * mult, t0);
+            g.gain.setValueAtTime(0.16 * vel, t0);
+            g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.055);
+            osc.connect(g); g.connect(masterGain);
+            osc.start(t0); osc.stop(t0 + 0.06);
+          });
+          break;
+        }
+        case 'zappa_bass': {
+          const osc = audioCtx.createOscillator();
+          const f = audioCtx.createBiquadFilter();
+          const g = audioCtx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq / 2, now);
+          f.type = 'lowpass';
+          f.Q.value = 8;
+          f.frequency.setValueAtTime(1600, now);
+          f.frequency.exponentialRampToValueAtTime(200, now + 0.16);
+          g.gain.setValueAtTime(0.34 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+          osc.connect(f); f.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.25);
+          break;
+        }
+
+        // ---- Depeche Mode Kit ----
+        case 'dm_industrial_hit': {
+          playNoiseBurst(0.09, 2600, 0.32 * vel, 'bandpass');
+          const carrier = audioCtx.createOscillator();
+          const mod = audioCtx.createOscillator();
+          const modG = audioCtx.createGain();
+          const g = audioCtx.createGain();
+          carrier.frequency.setValueAtTime(freq * 1.5, now);
+          mod.frequency.setValueAtTime(freq * 3.17, now);
+          modG.gain.setValueAtTime(freq * 4.0, now);
+          modG.gain.exponentialRampToValueAtTime(10, now + 0.14);
+          g.gain.setValueAtTime(0.28 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+          mod.connect(modG); modG.connect(carrier.frequency);
+          carrier.connect(g); g.connect(masterGain);
+          mod.start(now); carrier.start(now);
+          mod.stop(now + 0.22); carrier.stop(now + 0.22);
+          break;
+        }
+        case 'dm_seq_bass': {
+          [0, 0.09].forEach((offset, idx) => {
+            const osc = audioCtx.createOscillator();
+            const f = audioCtx.createBiquadFilter();
+            const g = audioCtx.createGain();
+            const t0 = now + offset;
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(idx === 0 ? freq / 2 : freq, t0);
+            f.type = 'lowpass';
+            f.Q.value = 4;
+            f.frequency.setValueAtTime(1100, t0);
+            f.frequency.exponentialRampToValueAtTime(180, t0 + 0.08);
+            g.gain.setValueAtTime(0.26 * vel, t0);
+            g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.095);
+            osc.connect(f); f.connect(g); g.connect(masterGain);
+            osc.start(t0); osc.stop(t0 + 0.1);
+          });
+          break;
+        }
+        case 'dm_emulator_stab': {
+          playNoiseBurst(0.06, 3200, 0.12 * vel, 'bandpass');
+          [1, 1.189, 1.5].forEach(ratio => {
+            const osc = audioCtx.createOscillator();
+            const f = audioCtx.createBiquadFilter();
+            const g = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(freq * ratio, now);
+            f.type = 'lowpass';
+            f.frequency.setValueAtTime(1500, now);
+            g.gain.setValueAtTime(0.11 * vel, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+            osc.connect(f); f.connect(g); g.connect(masterGain);
+            osc.start(now); osc.stop(now + 0.28);
+          });
+          break;
+        }
+
+        // ---- Radiohead Kit ----
+        case 'rh_ondes_lead': {
+          const osc = audioCtx.createOscillator();
+          const lfo = audioCtx.createOscillator();
+          const lfoG = audioCtx.createGain();
+          const g = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq * 0.94, now);
+          osc.frequency.exponentialRampToValueAtTime(freq * 1.0, now + 0.12);
+          lfo.frequency.setValueAtTime(5.8, now);
+          lfoG.gain.setValueAtTime(5.5, now);
+          lfo.connect(lfoG); lfoG.connect(osc.frequency);
+          g.gain.setValueAtTime(0.001, now);
+          g.gain.linearRampToValueAtTime(0.28 * vel, now + 0.06);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+          osc.connect(g); g.connect(masterGain);
+          lfo.start(now); osc.start(now);
+          lfo.stop(now + 0.58); osc.stop(now + 0.58);
+          break;
+        }
+        case 'rh_prophet_pad': {
+          [0.994, 1.006, 1.5].forEach(ratio => {
+            const osc = audioCtx.createOscillator();
+            const f = audioCtx.createBiquadFilter();
+            const g = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(freq * ratio, now);
+            f.type = 'lowpass';
+            f.frequency.setValueAtTime(650, now);
+            f.frequency.linearRampToValueAtTime(1400, now + 0.28);
+            g.gain.setValueAtTime(0.001, now);
+            g.gain.linearRampToValueAtTime(0.095 * vel, now + 0.12);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+            osc.connect(f); f.connect(g); g.connect(masterGain);
+            osc.start(now); osc.stop(now + 0.75);
+          });
+          break;
+        }
+        case 'rh_glitch_pluck': {
+          const osc = audioCtx.createOscillator();
+          const f = audioCtx.createBiquadFilter();
+          const g = audioCtx.createGain();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(freq * 2, now);
+          osc.frequency.setValueAtTime(freq * 1.5, now + 0.035);
+          f.type = 'highpass';
+          f.frequency.value = 900;
+          g.gain.setValueAtTime(0.18 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+          osc.connect(f); f.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.12);
+          break;
+        }
+
+        // ---- Talk Talk Kit ----
+        case 'tt_ppg_bell': {
+          const c = audioCtx.createOscillator();
+          const m = audioCtx.createOscillator();
+          const mg = audioCtx.createGain();
+          const g = audioCtx.createGain();
+          c.type = 'sine';
+          c.frequency.setValueAtTime(freq * 2, now);
+          m.frequency.setValueAtTime(freq * 5.01, now);
+          mg.gain.setValueAtTime(freq * 1.2, now);
+          mg.gain.exponentialRampToValueAtTime(2, now + 0.45);
+          g.gain.setValueAtTime(0.2 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
+          m.connect(mg); mg.connect(c.frequency);
+          c.connect(g); g.connect(masterGain);
+          m.start(now); c.start(now);
+          m.stop(now + 0.7); c.stop(now + 0.7);
+          break;
+        }
+        case 'tt_breathy_brass': {
+          playNoiseBurst(0.18, 2200, 0.07 * vel, 'bandpass');
+          [0.997, 1.003, 1.25].forEach(ratio => {
+            const osc = audioCtx.createOscillator();
+            const f = audioCtx.createBiquadFilter();
+            const g = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(freq * ratio, now);
+            f.type = 'lowpass';
+            f.frequency.setValueAtTime(500, now);
+            f.frequency.linearRampToValueAtTime(1900, now + 0.18);
+            g.gain.setValueAtTime(0.001, now);
+            g.gain.linearRampToValueAtTime(0.1 * vel, now + 0.14);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+            osc.connect(f); f.connect(g); g.connect(masterGain);
+            osc.start(now); osc.stop(now + 0.6);
+          });
+          break;
+        }
+
+        // ---- Alan Parsons Project Kit ----
+        case 'app_vocoder_pulse': {
+          [1, 1.25, 1.5].forEach(ratio => {
+            const osc = audioCtx.createOscillator();
+            const f = audioCtx.createBiquadFilter();
+            const g = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(freq * ratio, now);
+            f.type = 'bandpass';
+            f.Q.value = 6.0;
+            f.frequency.setValueAtTime(480, now);
+            f.frequency.exponentialRampToValueAtTime(2100, now + 0.16);
+            g.gain.setValueAtTime(0.12 * vel, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+            osc.connect(f); f.connect(g); g.connect(masterGain);
+            osc.start(now); osc.stop(now + 0.3);
+          });
+          break;
+        }
+        case 'app_cosmic_arp': {
+          [0.5, 1, 1.5, 2].forEach((mult, idx) => {
+            const osc = audioCtx.createOscillator();
+            const f = audioCtx.createBiquadFilter();
+            const g = audioCtx.createGain();
+            const t0 = now + idx * 0.055;
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(freq * mult, t0);
+            f.type = 'lowpass';
+            f.frequency.setValueAtTime(1600, t0);
+            f.frequency.exponentialRampToValueAtTime(300, t0 + 0.09);
+            g.gain.setValueAtTime(0.14 * vel, t0);
+            g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.11);
+            osc.connect(f); f.connect(g); g.connect(masterGain);
+            osc.start(t0); osc.stop(t0 + 0.12);
+          });
+          break;
+        }
+
+        // ---- Kula Shaker / Inspiral Carpets Kit ----
+        case 'ic_dragging_organ': {
+          // Toned-down Clint Boon Farfisa/combo organ from "Dragging Me Down"
+          // Closer to the original: cleaner reed/flute drawbar balance, subtle vibrato,
+          // gentle mid-range warmth instead of harsh 6dB peak, and lower output gain to match other synths.
+          const lp = audioCtx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(3000, now);
+
+          const mid = audioCtx.createBiquadFilter();
+          mid.type = 'peaking';
+          mid.frequency.setValueAtTime(1450, now);
+          mid.Q.value = 1.1;
+          mid.gain.setValueAtTime(2.5, now);
+
+          const lfo = audioCtx.createOscillator();
+          const lfoG = audioCtx.createGain();
+          lfo.frequency.setValueAtTime(5.6, now); // gentle combo-organ vibrato
+          lfoG.gain.setValueAtTime(2.2, now);
+          lfo.connect(lfoG);
+
+          const partials = [
+            { mult: 1, type: 'triangle', gain: 0.055 },   // warm fundamental body
+            { mult: 1, type: 'square', gain: 0.025 },     // subtle Farfisa buzz
+            { mult: 1.003, type: 'triangle', gain: 0.02 },// slight chorus thickness
+            { mult: 2, type: 'triangle', gain: 0.032 },   // 8' octave shimmer
+            { mult: 3, type: 'sine', gain: 0.018 },       // 12th reediness
+            { mult: 4, type: 'sine', gain: 0.012 }        // gentle top sparkle
+          ];
+
+          const outG = audioCtx.createGain();
+          outG.gain.setValueAtTime(0.001, now);
+          outG.gain.linearRampToValueAtTime(0.85 * vel, now + 0.01); // clean key click
+          outG.gain.setValueAtTime(0.75 * vel, now + 0.2);
+          outG.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+          mid.connect(lp);
+          lp.connect(outG);
+          outG.connect(masterGain);
+
+          partials.forEach(p => {
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = p.type;
+            osc.frequency.setValueAtTime(freq * p.mult, now);
+            lfoG.connect(osc.frequency);
+            g.gain.setValueAtTime(p.gain, now);
+            osc.connect(g);
+            g.connect(mid);
+            osc.start(now);
+            osc.stop(now + 0.38);
+          });
+          lfo.start(now);
+          lfo.stop(now + 0.38);
+          break;
+        }
+        case 'ks_farfisa_organ': {
+          [1, 2, 3].forEach((mult, idx) => {
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = idx === 0 ? 'square' : 'sawtooth';
+            osc.frequency.setValueAtTime(freq * mult, now);
+            g.gain.setValueAtTime((idx === 0 ? 0.14 : 0.06) * vel, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+            osc.connect(g); g.connect(masterGain);
+            osc.start(now); osc.stop(now + 0.34);
+          });
+          break;
+        }
+        case 'ks_psych_wah': {
+          const osc = audioCtx.createOscillator();
+          const f = audioCtx.createBiquadFilter();
+          const g = audioCtx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq, now);
+          f.type = 'bandpass';
+          f.Q.value = 6.5;
+          f.frequency.setValueAtTime(420, now);
+          f.frequency.exponentialRampToValueAtTime(2500, now + 0.15);
+          f.frequency.exponentialRampToValueAtTime(520, now + 0.32);
+          g.gain.setValueAtTime(0.24 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+          osc.connect(f); f.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.36);
+          break;
+        }
+
+        // ---- Kool & the Gang Kit ----
+        case 'kg_funk_clav': {
+          const osc = audioCtx.createOscillator();
+          const f = audioCtx.createBiquadFilter();
+          const g = audioCtx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq, now);
+          f.type = 'bandpass';
+          f.Q.value = 4.5;
+          f.frequency.setValueAtTime(2400, now);
+          f.frequency.exponentialRampToValueAtTime(600, now + 0.09);
+          g.gain.setValueAtTime(0.28 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+          osc.connect(f); f.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.14);
+          break;
+        }
+
+        // ---- Classic Instruments ----
+        case 'kick': {
+          const osc = audioCtx.createOscillator();
+          const g = audioCtx.createGain();
+          osc.frequency.setValueAtTime(150, now);
+          osc.frequency.exponentialRampToValueAtTime(42, now + 0.16);
+          g.gain.setValueAtTime(0.8 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+          osc.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.25);
+          break;
+        }
+        case 'snare': {
+          playNoiseBurst(0.14, 1800, 0.45 * vel, 'highpass');
+          const osc = audioCtx.createOscillator();
+          const g = audioCtx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(190, now);
+          g.gain.setValueAtTime(0.3 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+          osc.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.1);
+          break;
+        }
+        case 'hihat':
+          playNoiseBurst(0.06, 7000, 0.22 * vel, 'highpass');
+          break;
+        case 'clap':
+          playNoiseBurst(0.11, 1400, 0.36 * vel, 'bandpass');
+          break;
+        case 'rimshot': {
+          const osc = audioCtx.createOscillator();
+          const g = audioCtx.createGain();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(520, now);
+          osc.frequency.exponentialRampToValueAtTime(220, now + 0.04);
+          g.gain.setValueAtTime(0.25 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+          osc.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.06);
+          break;
+        }
+        case 'shaker':
+          playNoiseBurst(0.045, 5500, 0.18 * vel, 'highpass');
+          break;
+        case 'cowbell': {
+          [540, 800].forEach(f => {
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(f, now);
+            g.gain.setValueAtTime(0.14 * vel, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+            osc.connect(g); g.connect(masterGain);
+            osc.start(now); osc.stop(now + 0.15);
+          });
+          break;
+        }
+        case 'sub_bass': {
+          const osc = audioCtx.createOscillator();
+          const g = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq / 2, now);
+          g.gain.setValueAtTime(0.45 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+          osc.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.34);
+          break;
+        }
+        case 'analog_bass':
+        case 'slap_bass':
+        case 'acid_bass': {
+          const osc = audioCtx.createOscillator();
+          const f = audioCtx.createBiquadFilter();
+          const g = audioCtx.createGain();
+          osc.type = inst === 'acid_bass' ? 'sawtooth' : 'square';
+          osc.frequency.setValueAtTime(freq / 2, now);
+          f.type = 'lowpass';
+          f.Q.value = inst === 'acid_bass' ? 9 : 3;
+          f.frequency.setValueAtTime(inst === 'acid_bass' ? 1400 : 850, now);
+          f.frequency.exponentialRampToValueAtTime(180, now + 0.2);
+          g.gain.setValueAtTime(0.28 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+          osc.connect(f); f.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.25);
+          break;
+        }
+        case 'chord_stab': {
+          [1, 1.25, 1.5].forEach(ratio => {
+            const osc = audioCtx.createOscillator();
+            const f = audioCtx.createBiquadFilter();
+            const g = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(freq * ratio, now);
+            f.type = 'lowpass';
+            f.frequency.setValueAtTime(2200, now);
+            g.gain.setValueAtTime(0.09 * vel, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+            osc.connect(f); f.connect(g); g.connect(masterGain);
+            osc.start(now); osc.stop(now + 0.23);
+          });
+          break;
+        }
+        case 'organ_pad':
+        case 'rhodes': {
+          const osc = audioCtx.createOscillator();
+          const g = audioCtx.createGain();
+          osc.type = inst === 'organ_pad' ? 'triangle' : 'sine';
+          osc.frequency.setValueAtTime(freq, now);
+          g.gain.setValueAtTime(0.22 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+          osc.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.38);
+          break;
+        }
+        case 'pluck_synth': {
+          const osc = audioCtx.createOscillator();
+          const f = audioCtx.createBiquadFilter();
+          const g = audioCtx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq * 2, now);
+          f.type = 'lowpass';
+          f.frequency.setValueAtTime(3400, now);
+          f.frequency.exponentialRampToValueAtTime(280, now + 0.12);
+          g.gain.setValueAtTime(0.2 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+          osc.connect(f); f.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.16);
+          break;
+        }
+        case 'brass_stab': {
+          [1, 1.25].forEach(ratio => {
+            const osc = audioCtx.createOscillator();
+            const f = audioCtx.createBiquadFilter();
+            const g = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(freq * ratio, now);
+            f.type = 'lowpass';
+            f.frequency.setValueAtTime(400, now);
+            f.frequency.linearRampToValueAtTime(2800, now + 0.05);
+            f.frequency.exponentialRampToValueAtTime(600, now + 0.28);
+            g.gain.setValueAtTime(0.14 * vel, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+            osc.connect(f); f.connect(g); g.connect(masterGain);
+            osc.start(now); osc.stop(now + 0.32);
+          });
+          break;
+        }
+        case 'string_pad': {
+          [0.996, 1.004, 1.5].forEach(ratio => {
+            const osc = audioCtx.createOscillator();
+            const f = audioCtx.createBiquadFilter();
+            const g = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(freq * ratio, now);
+            f.type = 'lowpass';
+            f.frequency.value = 1200;
+            g.gain.setValueAtTime(0.001, now);
+            g.gain.linearRampToValueAtTime(0.08 * vel, now + 0.08);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+            osc.connect(f); f.connect(g); g.connect(masterGain);
+            osc.start(now); osc.stop(now + 0.58);
+          });
+          break;
+        }
+        case 'fm_bell': {
+          const carrier = audioCtx.createOscillator();
+          const mod = audioCtx.createOscillator();
+          const modG = audioCtx.createGain();
+          const g = audioCtx.createGain();
+          carrier.frequency.setValueAtTime(freq * 2, now);
+          mod.frequency.setValueAtTime(freq * 4.02, now);
+          modG.gain.setValueAtTime(freq * 1.5, now);
+          modG.gain.exponentialRampToValueAtTime(1, now + 0.25);
+          g.gain.setValueAtTime(0.22 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+          mod.connect(modG); modG.connect(carrier.frequency);
+          carrier.connect(g); g.connect(masterGain);
+          mod.start(now); carrier.start(now);
+          mod.stop(now + 0.5); carrier.stop(now + 0.5);
+          break;
+        }
+        case 'laser_zap': {
+          const osc = audioCtx.createOscillator();
+          const g = audioCtx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq * 4, now);
+          osc.frequency.exponentialRampToValueAtTime(65, now + 0.16);
+          g.gain.setValueAtTime(0.2 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+          osc.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.19);
+          break;
+        }
+        default: { // lead_synth
+          const osc = audioCtx.createOscillator();
+          const f = audioCtx.createBiquadFilter();
+          const g = audioCtx.createGain();
+          osc.type = currentThemeId === '80s' ? 'sawtooth' : 'triangle';
+          osc.frequency.setValueAtTime(freq, now);
+          f.type = 'lowpass';
+          f.frequency.setValueAtTime(2600, now);
+          g.gain.setValueAtTime(0.18 * vel, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+          osc.connect(f); f.connect(g); g.connect(masterGain);
+          osc.start(now); osc.stop(now + 0.22);
+        }
+      }
+    }
+
+    // ==================== Grid & Zones ====================
+    function swapZones(fromId, toId) {
+      if (fromId === null || toId === null || fromId === toId) return;
+      const a = zones[fromId];
+      const b = zones[toId];
+      if (!a || !b) return;
+
+      // Swap instrument, color, and volume (keeps grid col/row synced with camera)
+      const tmpInst = a.instrument;
+      const tmpColor = a.color;
+      const tmpVol = a.volume;
+
+      a.instrument = b.instrument;
+      a.color = b.color;
+      a.volume = b.volume;
+
+      b.instrument = tmpInst;
+      b.color = tmpColor;
+      b.volume = tmpVol;
+
+      // Refresh UI controls inside both cards
+      [a, b].forEach(z => {
+        z.el.style.borderColor = z.color + '66';
+        z.el.querySelector('span').style.color = z.color;
+        z.el.querySelector('select').value = z.instrument;
+        z.el.querySelector('input[type="range"]').value = Math.round(z.volume * 100);
+        z.meterFill.style.background = z.color;
+      });
+    }
+
+    function buildZonesGrid(mode) {
+      currentMode = mode;
+      if (mode === 'beginner') { gridCols = 3; gridRows = 1; }
+      else if (mode === 'intermediate') { gridCols = 2; gridRows = 2; }
+      else if (mode === 'pro') { gridCols = 3; gridRows = 2; }
+      else { gridCols = 4; gridRows = 2; }
+
+      const isDuo = mode === 'duo';
+      duoDivider.classList.toggle('hidden', !isDuo);
+      compToggleBtn.classList.toggle('hidden', !isDuo);
+      if (!isDuo && competitionMode) {
+        competitionMode = false;
+        compToggleBtn.textContent = '🏆 Competition';
+        compBar.classList.add('hidden');
+      }
+
+      const theme = THEMES[currentThemeId];
+      const total = gridCols * gridRows;
+      zones = [];
+      zonesOverlay.style.gridTemplateColumns = `repeat(${gridCols}, minmax(0, 1fr))`;
+      zonesOverlay.style.gridTemplateRows = `repeat(${gridRows}, minmax(0, 1fr))`;
+      zonesOverlay.innerHTML = '';
+
+      for (let i = 0; i < total; i++) {
+        const col = i % gridCols;
+        const row = Math.floor(i / gridCols);
+        const color = theme.palette[i % theme.palette.length];
+        const inst = theme.kit[i % theme.kit.length];
+        const playerTag = isDuo ? (col < 2 ? 'P1 • ' : 'P2 • ') : '';
+
+        const zone = {
+          id: i,
+          col,
+          row,
+          color,
+          instrument: inst,
+          volume: 1.0,
+          energy: 0,
+          pulse: 0,
+          lastTrigger: 0,
+          el: null
+        };
+
+        const card = document.createElement('div');
+        card.className = 'zone-card';
+        card.style.borderColor = color + '66';
+        card.draggable = true;
+        card.style.cursor = 'grab';
+        card.title = 'Drag onto another zone to swap';
+
+        card.addEventListener('dragstart', (e) => {
+          // Don't start dragging if the user is interacting with a dropdown or slider
+          if (e.target.closest('select, input')) {
+            e.preventDefault();
+            return;
+          }
+          draggedZoneId = zone.id;
+          card.style.opacity = '0.5';
+          card.style.cursor = 'grabbing';
+          e.dataTransfer.effectAllowed = 'move';
+        });
+
+        card.addEventListener('dragend', () => {
+          card.style.opacity = '1';
+          card.style.cursor = 'grab';
+          draggedZoneId = null;
+          zones.forEach(z => z.el.classList.remove('ring-2', 'ring-white/80'));
+        });
+
+        card.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          if (draggedZoneId !== null && draggedZoneId !== zone.id) {
+            card.classList.add('ring-2', 'ring-white/80');
+          }
+        });
+
+        card.addEventListener('dragleave', () => {
+          card.classList.remove('ring-2', 'ring-white/80');
+        });
+
+        card.addEventListener('drop', (e) => {
+          e.preventDefault();
+          card.classList.remove('ring-2', 'ring-white/80');
+          swapZones(draggedZoneId, zone.id);
+        });
+
+        const top = document.createElement('div');
+        top.className = 'flex items-center justify-between gap-1';
+
+        const badge = document.createElement('span');
+        badge.className = 'text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-950/60';
+        badge.style.color = color;
+        badge.textContent = `${playerTag}Z${i + 1}`;
+
+        const select = document.createElement('select');
+        select.className = 'bg-slate-950/80 text-white text-[11px] font-semibold rounded-md px-1.5 py-0.5 border border-white/15 outline-none';
+        INSTRUMENTS.forEach(item => {
+          const opt = document.createElement('option');
+          opt.value = item.id;
+          opt.textContent = item.label;
+          if (item.id === inst) opt.selected = true;
+          select.appendChild(opt);
+        });
+        select.addEventListener('change', (e) => {
+          zone.instrument = e.target.value;
+        });
+
+        top.appendChild(badge);
+        top.appendChild(select);
+
+        const bottomWrap = document.createElement('div');
+        bottomWrap.className = 'flex flex-col gap-1';
+
+        const volRow = document.createElement('div');
+        volRow.className = 'zone-vol-row flex items-center gap-1.5';
+        const volIcon = document.createElement('span');
+        volIcon.className = 'text-[10px] text-slate-300';
+        volIcon.textContent = '🔊';
+        const zVolSlider = document.createElement('input');
+        zVolSlider.type = 'range';
+        zVolSlider.min = '0';
+        zVolSlider.max = '100';
+        zVolSlider.value = '100';
+        zVolSlider.className = 'w-full h-1 accent-cyan-400 cursor-pointer';
+        zVolSlider.title = 'Zone volume';
+        zVolSlider.addEventListener('input', (e) => {
+          zone.volume = Number(e.target.value) / 100;
+        });
+        volRow.appendChild(volIcon);
+        volRow.appendChild(zVolSlider);
+
+        const meterWrap = document.createElement('div');
+        meterWrap.className = 'w-full h-1.5 rounded-full bg-white/10 overflow-hidden';
+        const meterFill = document.createElement('div');
+        meterFill.className = 'h-full rounded-full transition-all duration-75';
+        meterFill.style.width = '0%';
+        meterFill.style.background = color;
+        meterWrap.appendChild(meterFill);
+        zone.meterFill = meterFill;
+        zone.el = card;
+
+        bottomWrap.appendChild(volRow);
+        bottomWrap.appendChild(meterWrap);
+
+        card.appendChild(top);
+        card.appendChild(bottomWrap);
+        zonesOverlay.appendChild(card);
+        zones.push(zone);
+      }
+    }
+
+    function applyTheme(themeId) {
+      currentThemeId = themeId;
+      const t = THEMES[themeId];
+      bpm = t.bpm;
+      bpmReadout.textContent = bpm;
+      buildZonesGrid(currentMode);
+    }
+
+    // ==================== Camera & Motion ====================
+    async function enableCamera() {
+      try {
+        if (stream) stream.getTracks().forEach(t => t.stop());
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+        video.srcObject = stream;
+        await video.play().catch(() => {});
+        useCamera = true;
+        prevFrameData = null;
+        prevMotionY = null;
+        modeStatusReadout.textContent = 'Camera Active';
+        inputModeBtn.textContent = 'Use Demo / Mouse';
+        return true;
+      } catch (err) {
+        useCamera = false;
+        modeStatusReadout.textContent = 'Demo / Mouse (Camera blocked)';
+        inputModeBtn.textContent = 'Enable Camera';
+        return false;
+      }
+    }
+
+    function disableCamera() {
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+      }
+      useCamera = false;
+      prevFrameData = null;
+      prevMotionY = null;
+      modeStatusReadout.textContent = 'Demo / Mouse';
+      inputModeBtn.textContent = 'Enable Camera';
+    }
+
+    function fireZone(zone, energy) {
+      const now = performance.now();
+      const beatMs = (60000 / bpm) / speedMult;
+      const minCooldown = Math.max(70, beatMs * 0.45);
+      if (now - zone.lastTrigger < minCooldown) return;
+
+      zone.lastTrigger = now;
+      zone.pulse = 1;
+      triggerInstrument(zone.instrument, zone.id, energy, zone.volume);
+
+      // Spawn glowing sparkling dots inside this zone on trigger
+      const zW = stageCanvas.width / gridCols;
+      const zH = stageCanvas.height / gridRows;
+      const count = Math.min(18, Math.max(5, Math.round(energy * 16)));
+      for (let i = 0; i < count; i++) {
+        sparkles.push({
+          x: zone.col * zW + Math.random() * zW,
+          y: zone.row * zH + Math.random() * zH,
+          vx: (Math.random() - 0.5) * 2.2,
+          vy: (Math.random() - 0.5) * 2.2 - 0.8,
+          r: 1.8 + Math.random() * 3.8,
+          life: 1,
+          color: zone.color
+        });
+      }
+      if (sparkles.length > 260) sparkles.splice(0, sparkles.length - 260);
+
+      // Update competition scoring if active
+      if (competitionMode && isRunning) {
+        const pts = Math.round(10 + energy * 25);
+        if (zone.col < 2) {
+          const combo = zone.id !== p1LastZone ? 1.5 : 1;
+          p1Score += Math.round(pts * combo);
+          p1LastZone = zone.id;
+        } else {
+          const combo = zone.id !== p2LastZone ? 1.5 : 1;
+          p2Score += Math.round(pts * combo);
+          p2LastZone = zone.id;
+        }
+        updateCompetitionUI();
+      }
+    }
+
+    function analyzeCameraMotion() {
+      if (!video.videoWidth || !video.videoHeight) return;
+      const W = motionCanvas.width;
+      const H = motionCanvas.height;
+
+      // Draw mirrored frame into motion canvas
+      mCtx.save();
+      mCtx.scale(-1, 1);
+      mCtx.drawImage(video, -W, 0, W, H);
+      mCtx.restore();
+
+      const frame = mCtx.getImageData(0, 0, W, H).data;
+      if (!prevFrameData) {
+        prevFrameData = new Float32Array(frame.length);
+        for (let i = 0; i < frame.length; i++) prevFrameData[i] = frame[i];
+        return;
+      }
+
+      const sens = Number(sensSlider.value); // 10..120
+      const diffThreshold = Math.max(6, 44 - sens * 0.32);
+      const blendRate = sens > 95 ? 0.14 : 0.32;
+      const normFactor = Math.max(0.015, 0.14 - sens * 0.001);
+      const triggerThreshold = Math.max(0.08, 0.42 - sens * 0.0028);
+
+      const sums = new Float32Array(zones.length);
+      const counts = new Float32Array(zones.length);
+
+      let weightedY = 0;
+      let totalWeight = 0;
+
+      for (let y = 0; y < H; y += 2) {
+        const row = Math.min(gridRows - 1, Math.floor((y / H) * gridRows));
+        for (let x = 0; x < W; x += 2) {
+          const col = Math.min(gridCols - 1, Math.floor((x / W) * gridCols));
+          const zIdx = row * gridCols + col;
+          const idx = (y * W + x) * 4;
+
+          const dr = Math.abs(frame[idx] - prevFrameData[idx]);
+          const dg = Math.abs(frame[idx + 1] - prevFrameData[idx + 1]);
+          const db = Math.abs(frame[idx + 2] - prevFrameData[idx + 2]);
+          const diff = (dr + dg + db) / 3;
+
+          if (diff > diffThreshold) {
+            const w = diff / 255;
+            sums[zIdx] += w;
+            weightedY += y * w;
+            totalWeight += w;
+          }
+          counts[zIdx]++;
+
+          prevFrameData[idx] += (frame[idx] - prevFrameData[idx]) * blendRate;
+          prevFrameData[idx + 1] += (frame[idx + 1] - prevFrameData[idx + 1]) * blendRate;
+          prevFrameData[idx + 2] += (frame[idx + 2] - prevFrameData[idx + 2]) * blendRate;
+        }
+      }
+
+      // Track vertical motion direction to shift pitch up/down (matches mouse)
+      if (totalWeight > 0.35) {
+        const currentMotionY = weightedY / totalWeight;
+        if (prevMotionY !== null) {
+          const dy = currentMotionY - prevMotionY;
+          if (Math.abs(dy) > 1.8) {
+            pitchOffset = Math.max(-2, Math.min(4, pitchOffset + (dy < 0 ? 1 : -1)));
+          }
+        }
+        prevMotionY = currentMotionY;
+      } else {
+        prevMotionY = null;
+      }
+
+      zones.forEach((z, i) => {
+        const raw = counts[i] ? (sums[i] / counts[i]) / normFactor : 0;
+        const clamped = Math.min(1, raw);
+        z.energy = Math.max(z.energy * 0.86, clamped);
+        if (z.energy >= triggerThreshold) fireZone(z, z.energy);
+      });
+    }
+
+    function analyzeDemoMotion() {
+      if (!pointer.active || draggedZoneId !== null) return;
+      const dx = pointer.x - pointer.prevX;
+      const dy = pointer.y - pointer.prevY;
+      const speed = Math.hypot(dx, dy);
+
+      if (Math.abs(dy) > 3) {
+        pitchOffset = Math.max(-2, Math.min(4, pitchOffset + (dy < 0 ? 1 : -1)));
+      }
+
+      const sens = Number(sensSlider.value);
+      const minSpeed = sens > 95 ? 0.5 : 1.5;
+      if (speed > minSpeed) {
+        const col = Math.max(0, Math.min(gridCols - 1, Math.floor((pointer.x / window.innerWidth) * gridCols)));
+        const row = Math.max(0, Math.min(gridRows - 1, Math.floor((pointer.y / window.innerHeight) * gridRows)));
+        const zIdx = row * gridCols + col;
+        const z = zones[zIdx];
+        if (z) {
+          const energy = Math.min(1, speed / Math.max(12, 48 - sens * 0.25));
+          z.energy = Math.max(z.energy, energy);
+          fireZone(z, z.energy);
+        }
+      }
+      pointer.prevX = pointer.x;
+      pointer.prevY = pointer.y;
+    }
+
+    // ==================== Competition Logic ====================
+    function updateCompetitionUI() {
+      p1ScoreEl.textContent = p1Score;
+      p2ScoreEl.textContent = p2Score;
+      const total = Math.max(1, p1Score + p2Score);
+      const p1Pct = Math.round((p1Score / total) * 100);
+      tugP1.style.width = `${p1Pct}%`;
+      tugP2.style.width = `${100 - p1Pct}%`;
+      compTimerEl.textContent = `${compTimeLeft}s`;
+    }
+
+    function startCompetitionTimer() {
+      stopCompetitionTimer();
+      p1Score = 0; p2Score = 0; p1LastZone = -1; p2LastZone = -1;
+      compTimeLeft = 45;
+      updateCompetitionUI();
+      compInterval = setInterval(() => {
+        compTimeLeft--;
+        updateCompetitionUI();
+        if (compTimeLeft <= 0) {
+          stopCompetitionTimer();
+          toggleRun();
+          if (p1Score > p2Score) winnerTitle.textContent = 'Player 1 Wins!';
+          else if (p2Score > p1Score) winnerTitle.textContent = 'Player 2 Wins!';
+          else winnerTitle.textContent = "It's a Tie!";
+          winnerSub.textContent = `P1: ${p1Score} — P2: ${p2Score}`;
+          winnerBanner.classList.remove('hidden');
+        }
+      }, 1000);
+    }
+
+    function stopCompetitionTimer() {
+      if (compInterval) { clearInterval(compInterval); compInterval = null; }
+    }
+
+    // ==================== Canvas & Visualizer ====================
+    function resizeCanvas() {
+      stageCanvas.width = window.innerWidth;
+      stageCanvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+
+    function drawSynthSticks(W, H) {
+      const stickCount = 48;
+      const barAreaW = W - 24;
+      const step = barAreaW / stickCount;
+      const stickW = Math.max(3, Math.min(7, step * 0.45));
+      const baseY = H - 62;
+
+      if (analyser && freqData) analyser.getByteFrequencyData(freqData);
+      const palette = THEMES[currentThemeId].palette;
+
+      for (let i = 0; i < stickCount; i++) {
+        const val = freqData ? freqData[i % freqData.length] / 255 : 0.05;
+        const h = Math.max(6, val * 90);
+        const x = 12 + i * step + (step - stickW) / 2;
+        const color = palette[i % palette.length];
+
+        ctx.save();
+        ctx.fillStyle = color;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = val > 0.25 ? 10 : 0;
+        ctx.beginPath();
+        ctx.roundRect(x, baseY - h, stickW, h, stickW / 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    function renderLoop() {
+      const W = stageCanvas.width;
+      const H = stageCanvas.height;
+
+      // Clear background
+      ctx.fillStyle = '#050814';
+      ctx.fillRect(0, 0, W, H);
+
+      // Draw mirrored camera feed based on viewMode ('video' | 'dim' | 'dots')
+      if (useCamera && video.readyState >= 2 && viewMode !== 'dots') {
+        ctx.save();
+        ctx.globalAlpha = viewMode === 'dim' ? 0.22 : 0.62;
+        ctx.scale(-1, 1);
+        ctx.drawImage(video, -W, 0, W, H);
+        ctx.restore();
+      }
+
+      if (isRunning) {
+        if (useCamera) analyzeCameraMotion();
+        else analyzeDemoMotion();
+      }
+
+      // Draw sparkling motion dots
+      for (let i = sparkles.length - 1; i >= 0; i--) {
+        const s = sparkles[i];
+        s.x += s.vx;
+        s.y += s.vy;
+        s.life -= 0.025;
+        if (s.life <= 0) { sparkles.splice(i, 1); continue; }
+        ctx.save();
+        ctx.globalAlpha = s.life;
+        ctx.fillStyle = s.color;
+        ctx.shadowColor = s.color;
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r * s.life, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Draw zone pulse glow & decay energy
+      zones.forEach(z => {
+        z.energy *= 0.9;
+        z.pulse *= 0.88;
+        if (z.meterFill) z.meterFill.style.width = `${Math.round(Math.min(1, z.energy) * 100)}%`;
+        if (z.el) {
+          z.el.style.boxShadow = z.pulse > 0.08 ? `inset 0 0 32px ${z.color}88, 0 0 18px ${z.color}66` : 'none';
+          z.el.classList.toggle('active', z.pulse > 0.15);
+        }
+      });
+
+      // Draw thin colorful synth sticks at bottom
+      drawSynthSticks(W, H);
+
+      requestAnimationFrame(renderLoop);
+    }
+
+    // ==================== Controls & Events ====================
+    function toggleRun() {
+      ensureAudio();
+      isRunning = !isRunning;
+      startStopBtn.textContent = isRunning ? 'Stop' : 'Start';
+      if (isRunning && competitionMode) startCompetitionTimer();
+      else stopCompetitionTimer();
+    }
+
+    startStopBtn.addEventListener('click', toggleRun);
+
+    inputModeBtn.addEventListener('click', () => {
+      ensureAudio();
+      if (useCamera) disableCamera();
+      else enableCamera();
+    });
+
+    modeSelect.addEventListener('change', (e) => buildZonesGrid(e.target.value));
+    themeSelect.addEventListener('change', (e) => applyTheme(e.target.value));
+
+    toggleInstrumentsBtn.addEventListener('click', () => {
+      showInstruments = !showInstruments;
+      toggleInstrumentsBtn.textContent = showInstruments ? 'Hide Tools' : 'Show Tools';
+      zonesOverlay.classList.toggle('opacity-0', !showInstruments);
+    });
+
+    viewModeSelect.addEventListener('change', (e) => {
+      viewMode = e.target.value;
+    });
+
+    function syncFullscreenButton() {
+      const isFull = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      fullscreenBtn.textContent = isFull ? '⛶ Exit' : '⛶ Full';
+    }
+
+    fullscreenBtn.addEventListener('click', () => {
+      const isFull = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      if (!isFull) {
+        const el = document.documentElement;
+        (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el)?.catch(() => {});
+      } else {
+        (document.exitFullscreen || document.webkitExitFullscreen)?.call(document)?.catch(() => {});
+      }
+    });
+
+    document.addEventListener('fullscreenchange', syncFullscreenButton);
+    document.addEventListener('webkitfullscreenchange', syncFullscreenButton);
+
+    compToggleBtn.addEventListener('click', () => {
+      competitionMode = !competitionMode;
+      compToggleBtn.textContent = competitionMode ? '🏆 Competition: ON' : '🏆 Competition';
+      compBar.classList.toggle('hidden', !competitionMode);
+    });
+
+    closeWinnerBtn.addEventListener('click', () => winnerBanner.classList.add('hidden'));
+
+    bpmMinusBtn.addEventListener('click', () => {
+      bpm = Math.max(60, bpm - 2);
+      bpmReadout.textContent = bpm;
+    });
+    bpmPlusBtn.addEventListener('click', () => {
+      bpm = Math.min(180, bpm + 2);
+      bpmReadout.textContent = bpm;
+    });
+
+    multBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        speedMult = Number(btn.dataset.mult);
+        multBtns.forEach(b => {
+          b.className = b === btn
+            ? 'mult-btn px-2 py-0.5 rounded bg-cyan-500 text-slate-950 font-bold'
+            : 'mult-btn px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-bold';
+        });
+      });
+    });
+
+    sensSlider.addEventListener('input', () => {
+      const v = Number(sensSlider.value);
+      sensVal.textContent = v > 95 ? `${v} (Gentle)` : `${v}`;
+    });
+
+    volSlider.addEventListener('input', () => {
+      masterVol = Number(volSlider.value) / 100;
+      volVal.textContent = `${volSlider.value}%`;
+      if (masterGain) masterGain.gain.value = masterVol;
+    });
+
+    // Mouse & Touch Demo Support
+    function triggerZoneAt(x, y, energy = 0.75) {
+      const col = Math.max(0, Math.min(gridCols - 1, Math.floor((x / window.innerWidth) * gridCols)));
+      const row = Math.max(0, Math.min(gridRows - 1, Math.floor((y / window.innerHeight) * gridRows)));
+      const z = zones[row * gridCols + col];
+      if (z) {
+        z.energy = Math.max(z.energy, energy);
+        fireZone(z, z.energy);
+      }
+    }
+
+    function setPointer(x, y, isDown) {
+      if (isDown && !pointer.active) {
+        pointer.prevX = x;
+        pointer.prevY = y;
+      }
+      pointer.active = isDown;
+      pointer.x = x;
+      pointer.y = y;
+    }
+
+    window.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('header, footer, select, button, input')) return;
+      ensureAudio();
+      if (!isRunning) toggleRun();
+      setPointer(e.clientX, e.clientY, true);
+      if (!useCamera) triggerZoneAt(e.clientX, e.clientY, 0.8);
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (e.target.closest('header, footer, select, button, input')) return;
+      if (useCamera) return;
+      // Allow hovering with the mouse (no need to hold click down)
+      if (!pointer.active) {
+        pointer.prevX = e.clientX;
+        pointer.prevY = e.clientY;
+        pointer.active = true;
+      }
+      pointer.x = e.clientX;
+      pointer.y = e.clientY;
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      // Only deactivate on touch lift; keep hover tracking active for mouse
+      if (e.pointerType === 'touch') pointer.active = false;
+    });
+
+    window.addEventListener('mouseleave', () => {
+      pointer.active = false;
+    });
+
+    // Initialize
+    window.onload = () => {
+      resizeCanvas();
+      applyTheme('sfa');
+      renderLoop();
+    };
+  </script>
+</body>
+</html>
